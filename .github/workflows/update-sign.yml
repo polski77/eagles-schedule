@@ -1,0 +1,69 @@
+# Redraws the sign images (images/*.png) and saves them back to this repo.
+#
+# Runs when:
+#   - you commit a change to schedule.json (a new score, a new game)
+#   - just after midnight Central, so TODAY / GAME DAY / "in season" roll over
+#   - you press "Run workflow" on the Actions tab
+name: Update sign images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - schedule.json
+      - render.py
+      - fonts/**
+      - .github/workflows/update-sign.yml
+  schedule:
+    # GitHub only does UTC. 05:17 UTC is 12:17 AM during daylight saving and
+    # 06:17 UTC is 12:17 AM in winter, so one of the two always lands just
+    # after local midnight (the other just redraws the same images). An odd
+    # minute avoids the top-of-the-hour rush when GitHub delays scheduled runs.
+    - cron: "17 5,6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One run at a time, so two quick edits can't push over each other.
+concurrency:
+  group: update-sign
+  cancel-in-progress: false
+
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow
+        run: pip install pillow==12.3.0
+
+      - name: Draw the images
+        id: draw
+        continue-on-error: true
+        run: python render.py
+
+      - name: Save the images if they changed
+        run: |
+          git add images preview.png
+          if git diff --cached --quiet; then
+            echo "Images unchanged - nothing to save."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update sign images"
+          # If you committed again while this ran, put the images on top of that.
+          git pull --rebase --quiet
+          git push
+
+      - name: Flag a problem in schedule.json
+        if: steps.draw.outcome == 'failure'
+        run: |
+          echo "::error::The sign is showing an error card. Open the 'Draw the images' step above to see which line of schedule.json to fix."
+          exit 1
